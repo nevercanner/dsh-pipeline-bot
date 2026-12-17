@@ -48,6 +48,14 @@ function renderResult(_args: unknown, value: any) {
   return [{ type: 'text' as const, text: body }]
 }
 
+/** 兼容模型常见的同义参数名：schema 的权威字段仍是 text；只在运行时容错。 */
+function pickText(args: any, keys: string[]): string {
+  for (const key of keys) {
+    if (typeof args?.[key] === 'string' && args[key].trim() !== '') return args[key]
+  }
+  return asText(args?.text)
+}
+
 function roster(members: readonly Member[]): string {
   return members
     .map((member) => {
@@ -92,13 +100,15 @@ export function registerBusTools(deps: ToolDeps): Array<() => void> {
       const bus = await deps.busForCaller(exec, args?.group)
       const me = await deps.identityOfCaller(exec, bus)
       const targets = asTextList(args?.targets)
+      // 真实日志：弱模型把 text 猜成 message(content/body)；只认 text 会把整段话丢成空串。
+      const text = pickText(args, ['text', 'message', 'content', 'body'])
       const result = await bus.speak({
         from: me.name,
         role: me.role,
         // 发言就是发言（kind: 'say'），不是回执：回执（report）负责收口任务、不唤醒人，
         // 这一行若写成 'report'，pipeline_say 的「@ 谁就唤醒谁」就永远失效。
         kind: 'say',
-        text: asText(args?.text),
+        text,
         ...(targets.length === 0 ? {} : { targets }),
         silent: args?.silent === true,
       })
@@ -130,7 +140,8 @@ export function registerBusTools(deps: ToolDeps): Array<() => void> {
       const bus = await deps.busForCaller(exec, args?.group)
       const me = await deps.identityOfCaller(exec, bus)
       const targets = asTextList(args?.targets)
-      const result = await bus.assign(asText(args?.brief), targets, { from: me.name })
+      const brief = pickText(args, ['brief', 'task', 'description', 'message', 'content'])
+      const result = await bus.assign(brief, targets, { from: me.name })
       const lines = [
         `任务 ${result.task.id} 已派出（状态 ${result.task.status}）。`,
         Object.entries(result.task.deliveries).map(([who, detail]) => `→ ${who}：${detail}`).join('\n'),
@@ -159,8 +170,10 @@ export function registerBusTools(deps: ToolDeps): Array<() => void> {
     async execute(args: any, exec: any) {
       const bus = await deps.busForCaller(exec, args?.group)
       const me = await deps.identityOfCaller(exec, bus)
-      const taskId = asText(args?.taskId).trim()
-      const result = await bus.report(asText(args?.text), {
+      const taskId = (typeof args?.taskId === 'string' ? args.taskId : typeof args?.task_id === 'string' ? args.task_id : '').trim()
+      // 真实日志：模型把回执正文叫 report(message/content)；同样做运行时容错，避免「回执内容为空」。
+      const reportText = pickText(args, ['text', 'report', 'message', 'content', 'body'])
+      const result = await bus.report(reportText, {
         from: me.name,
         ...(taskId === '' ? {} : { taskId }),
         silent: args?.silent === true,
