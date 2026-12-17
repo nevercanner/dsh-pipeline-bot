@@ -154,23 +154,28 @@ export function registerBusTools(deps: ToolDeps): Array<() => void> {
   register({
     name: 'pipeline_report',
     description:
-      '交**回执**：把「做完了什么 / 证据 / 结论 / 阻塞」写成一段话交回群里。不指定 taskId 时挂到最近一条还没收齐的任务。' +
+      '交**回执**：把「做完了什么 / 证据 / 结论 / 阻塞」写成一段话交回群里。必须带正确 taskId（被派任务的成员才能交）；禁止手改 groups.json。' +
       '回执会唤醒派活人；所有目标都交齐会自动叫醒派活人收尾。写结论与可核对的事实，不要写过程流水账。',
     parameters: {
       type: 'object',
       properties: {
         text: { type: 'string', description: '回执正文：做了什么、证据（命令/文件/行号）、结论、没做到的与原因' },
-        taskId: { type: 'string', description: '（可选）对应任务号；省略则挂到最近未收齐的任务' },
+        taskId: { type: 'string', description: '（必填）对应任务号：必须是被派任务的目标成员本人回执' },
         silent: { type: 'boolean', description: '（可选）true = 只入群不唤醒' },
         group: { type: 'string', description: '（可选）群标题或 id' },
       },
-      required: ['text'],
+      required: ['text', 'taskId'],
     },
     output: { schema: RESULT_SCHEMA, render: renderResult },
     async execute(args: any, exec: any) {
       const bus = await deps.busForCaller(exec, args?.group)
       const me = await deps.identityOfCaller(exec, bus)
       const taskId = (typeof args?.taskId === 'string' ? args.taskId : typeof args?.task_id === 'string' ? args.task_id : '').trim()
+      if (taskId === '') throw new Error('taskId 必填：请带正确任务号回执，不能省略或把正文当任务号')
+      const group = await bus.group()
+      const task = (group.tasks ?? []).find((t: any) => t.id === taskId)
+      if (task === undefined) throw new Error(`任务号不存在：${taskId}`)
+      if (!(task.targets ?? []).includes(me.name)) throw new Error(`无权替该任务交回执：${me.name} 不是 ${taskId} 的目标成员`)
       // 真实日志：模型把回执正文叫 report(message/content)；同样做运行时容错，避免「回执内容为空」。
       const reportText = pickText(args, ['text', 'report', 'message', 'content', 'body'])
       const result = await bus.report(reportText, {

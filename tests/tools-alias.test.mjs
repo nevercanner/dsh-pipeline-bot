@@ -21,6 +21,7 @@ function harness() {
       calls.assign.push({ brief, targets, opts })
       return { task: { id: 'task-1', status: 'dispatched', deliveries: {} } }
     },
+    group: async () => ({ tasks: [ { id: 'task-A', targets: ['成员'] }, { id: 'task-B', targets: ['成员'] } ] }),
     report: async (text, opts) => {
       if (!String(text ?? '').trim()) throw new Error('回执内容为空')
       calls.report.push({ text, opts })
@@ -52,14 +53,16 @@ test('pipeline_report：text 正常；report/message/content 别名不误报空�
   const report = tools.get('pipeline_report')
   const a = await report.execute({ text: '正式 text', taskId: 'task-A' }, {})
   const b = await report.execute({ report: '别名 report', taskId: 'task-B' }, {})
-  const c = await report.execute({ message: '别名 message' }, {})
+  const c = await report.execute({ message: '别名 message', taskId: 'task-A' }, {})
   assert.match(a.text, /task-A/)
   assert.match(b.text, /task-B/)
-  assert.doesNotMatch(c.text, /task-/) // 未给 taskId 时不能把正文当 taskId
+  assert.match(c.text, /task-A/)
   assert.deepEqual(calls.report.map((c) => c.text), ['正式 text', '别名 report', '别名 message'])
   assert.equal(calls.report[0].opts.taskId, 'task-A')
   assert.equal(calls.report[1].opts.taskId, 'task-B')
-  assert.equal(calls.report[2].opts.taskId, undefined)
+  assert.equal(calls.report[2].opts.taskId, 'task-A')
+  await assert.rejects(() => report.execute({ message: '无任务号' }, {}), /taskId 必填/)
+  await assert.rejects(() => report.execute({ message: '错任务号', taskId: 'task-XXX' }, {}), /任务号不存在/)
 })
 
 test('pipeline_assign：brief 正常；task/description 别名不丢任务正文', async () => {
@@ -73,5 +76,5 @@ test('pipeline_assign：brief 正常；task/description 别名不丢任务正文
 test('非法调用仍明确报错：全部别名为空时不能静默成功', async () => {
   const { tools } = harness()
   await assert.rejects(() => tools.get('pipeline_say').execute({ message: '   ' }, {}), /消息为空/)
-  await assert.rejects(() => tools.get('pipeline_report').execute({ report: '' }, {}), /回执内容为空/)
+  await assert.rejects(() => tools.get('pipeline_report').execute({ report: '', taskId: 'task-A' }, {}), /回执内容为空/)
 })
