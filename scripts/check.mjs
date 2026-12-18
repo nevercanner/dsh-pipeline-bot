@@ -440,6 +440,22 @@ relay.dispose()
     ['chapter-handoff', 'cast', undefined],
     ['a.b-handoff', 'a.b', 1],
     ['a.b*handoff', 'a.b', undefined],
+    // 现行 dsh-context-bridge：源名被占用时 pickFreeName 退让为 -2/-3…（无 handoff 字样）
+    ['管线维护-2', '管线维护', 2],
+    ['管线维护-3', '管线维护', 3],
+    ['管线维护-13', '管线维护', 13],
+    ['chapter-2', 'chapter', 2],
+    ['a.b-2', 'a.b', 2],
+    ['a.b*2', 'a.b*2', undefined],
+    ['chapter-1', 'chapter', undefined],
+    ['chapter-0', 'chapter', undefined],
+    ['chapter-02', 'chapter', undefined],
+    ['chapter-2x', 'chapter', undefined],
+    ['chapter--2', 'chapter', undefined],
+    ['chapter-handoff-2', 'chapter', 2],
+    ['chapter-handoff', 'chapter', 1],
+    ['chapter-handoff-2', 'chapter-handoff', 2],
+    ['chapter-2', 'cast', undefined],
   ]
   const wrong = []
   for (const [name, base, want] of cases) {
@@ -448,6 +464,30 @@ relay.dispose()
   }
   if (wrong.length === 0) ok(`交接接班人命名判定正确（${cases.length} 个用例）`)
   else bad('交接命名判定错误', wrong.join('; '))
+}
+
+// ── 现行 dsh-context-bridge 的数字后缀接班人：走完整 members() 自动改绑路径 ──
+{
+  const { readFileSync: readJson, writeFileSync: writeJson } = await import('node:fs')
+  const namesFile = 'D:/pA/.dsh-bus/names.json'
+  const successorId = `s-lead-numeric-${process.pid}`
+  const successor = { sessionId: successorId, cwd: 'D:/pA', updatedAt: 9, agentAvailable: true, projections: { values: { title: '管线维护-2' } } }
+  sessions.push(successor)
+  const refreshed = await bus.members()
+  const lead = refreshed.members.find((m) => m.name === '管线维护')
+  lead?.sessionId === successorId
+    ? ok('源名仍被占用的 -2 交接名可自动认领并改绑')
+    : bad('数字后缀交接未自动认领', `lead.sessionId=${lead?.sessionId}; candidates=${JSON.stringify(refreshed.candidates.map((c) => [c.sessionId, c.name]))}`)
+  const persisted = await store.getGroup(group.id)
+  persisted?.members.find((m) => m.name === '管线维护')?.sessionId === successorId
+    ? ok('自动认领的新绑定已持久化')
+    : bad('自动认领的新绑定未持久化')
+  // 自检的假项目名册落在真实 D:/pA；清掉本次测试会话，保证反复运行互不污染。
+  try {
+    const registered = JSON.parse(readJson(namesFile, 'utf8'))
+    delete registered[successorId]
+    writeJson(namesFile, JSON.stringify(registered, null, 2))
+  } catch { /* 名册不可读不掩盖主断言 */ }
 }
 
 // 清理自检数据

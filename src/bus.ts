@@ -136,24 +136,31 @@ const recentlyWoken = new Map<string, number>()
 const WAKE_WINDOW_MS = 10 * 60 * 1000
 
 /**
- * 判断一个名字是不是 `base` 的交接接班人，返回交接代次（1 = `<base>-handoff`）。
+ * 判断一个名字是不是 `base` 的交接接班人，返回交接代数。
  *
- * 规则来自 `dsh-context-bridge`（src/bus-names.js）：
- *   第一次交接 `<源名>-handoff`，第二次 `<源名>-handoff-2`，依此类推。
- * 只做字符串比较、不拼正则 —— 名字里可能有 `.` `*` `(` 这类字符，
- * 用正则要转义，容易写错（这里就被写坏过一次）。
+ * 兼容 `dsh-context-bridge` 两代命名（src/bus-names.js）：
+ *   · 旧式：`<源名>-handoff`（第 1 代）、`<源名>-handoff-2`（第 2 代）…；
+ *   · 现行 pickFreeName：源名未释放时优先保源会话，新会话退让为
+ *     `<源名>-2`、`<源名>-3`…。序号 1 不加后缀（就是源名本身），
+ *     裸数字后缀只接受规范十进制 >= 2。
+ * 只做前缀/后缀字符串比较，名字里的 `.` `*` `(` 等字符均按字面处理。
  */
 export function handoffRank(name: string, base: string): number | undefined {
   const target = asText(name).trim().toLowerCase()
   const root = asText(base).trim().toLowerCase()
   if (target === '' || root === '') return undefined
   if (target === `${root}-handoff`) return 1
-  const prefix = `${root}-handoff-`
-  if (!target.startsWith(prefix)) return undefined
-  const tail = target.slice(prefix.length)
-  if (tail === '' || !/^[0-9]+$/.test(tail)) return undefined
-  const rank = Number(tail)
-  return rank >= 2 ? rank : undefined
+  const rankAfter = (prefix: string): number | undefined => {
+    if (!target.startsWith(prefix)) return undefined
+    const tail = target.slice(prefix.length)
+    if (tail === '' || !/^[1-9][0-9]*$/.test(tail)) return undefined
+    const rank = Number(tail)
+    return rank >= 2 ? rank : undefined
+  }
+  const legacy = rankAfter(`${root}-handoff-`)
+  if (legacy !== undefined) return legacy
+  // 现行 dsh-context-bridge：源名被占用时 pickFreeName 退让为 <源名>-2/-3…
+  return rankAfter(`${root}-`)
 }
 
 export function markWoken(sessionId: string): void {
@@ -930,7 +937,7 @@ export class GroupBus {
       if (member.role === 'external') continue
       const base = nameOfSession.get(member.sessionId)
       if (base === undefined || base === '') continue
-      let best: { sessionId: string; rank: number; at: number } | undefined
+      let best: { sessionId: string; name: string; rank: number; at: number } | undefined
       for (const candidate of candidates) {
         if (candidate.sessionId === '') continue
         if (candidate.sessionId === member.sessionId) continue
@@ -939,7 +946,7 @@ export class GroupBus {
         if (rank === undefined) continue
         const at = candidate.updatedAt ?? 0
         if (best === undefined || rank > best.rank || (rank === best.rank && at > best.at)) {
-          best = { sessionId: candidate.sessionId, rank, at }
+          best = { sessionId: candidate.sessionId, name: candidate.name, rank, at }
         }
       }
       if (best === undefined) continue
@@ -948,7 +955,7 @@ export class GroupBus {
       await bindSession(group.id, member.name, best.sessionId)
       member.sessionId = best.sessionId
       this.deps.logger?.info?.(
-        `[dsh-pipeline-bot] 交接自动跟随：${member.name} → ${best.sessionId}（${base}-handoff${best.rank > 1 ? '-' + best.rank : ''}）`,
+        `[dsh-pipeline-bot] 交接自动跟随：${member.name} → ${best.sessionId}（${best.name}，第 ${best.rank} 代）`,
       )
     }
   }

@@ -287,17 +287,17 @@ dsh plugin install @dsh-external/dsh-pipeline-bot    # 或用 dev_install_packag
 
 ## 上下文交接后自动跟随（不用手动重绑）
 
-`dsh-context-bridge` 交接时会建新会话并命名 `<源会话名>-handoff`、
-第二次 `<源会话名>-handoff-2`（见其 `src/bus-names.js` 的 `SUFFIX`）。
-这个名字会写进 `.dsh-bus/names.json`，也就是候选池里的名字。
+`dsh-context-bridge` 交接时会建新会话并起可读的交接名：现行规则在源名仍被占用时用 `<源会话名>-2`、`<源会话名>-3`…（`pickFreeName`，源名本身是第 1 代）；旧版则用 `<源会话名>-handoff`、`<源会话名>-handoff-2`…。这些名字会写进 `.dsh-bus/names.json`，也就是候选池里的名字。
 
 于是「成员绑定的会话被交接掉」是可识别的：
 
 ```
-成员 → 当前会话的总线名 X → 候选里 X-handoff / X-handoff-N 中代次最大的那条
+成员 → 当前会话的总线名 X
+     → 候选里的 X-2 / X-3 …（现行）或 X-handoff / X-handoff-N（旧式）中代次最大的那条
 ```
 
 命中就**自动改绑**（`bus.members()` 每次读取时顺带做，无需轮询、无需手动点）。
+自动认领只看规范十进制后缀 `-2` 起，`-0`、`-1`、`-02`、`-2x` 都**不是**交接名；旧式的 `-handoff` 与 `-handoff-N` 继续兼容。
 
 两条安全边界：
 
@@ -306,9 +306,8 @@ dsh plugin install @dsh-external/dsh-pipeline-bot    # 或用 dev_install_packag
 | 交接候选已被别的成员占用 | **不抢**，保持原绑定（否则两个成员指向同一会话） |
 | 找不到交接候选 | 保持原样，绝不乱改已有绑定 |
 
-> 为什么用「字符串切分」而不是正则：会话名里可能有 `.` `*` `(`，
-> 拼正则要转义，这里被写坏过一次。判定逻辑已导成 `handoffRank()`，
-> 自检用 12 个用例覆盖（含 `-handoff-2`、`#0/#1` 边界、特殊字符）。
+> 会话名里可能有 `.` `*` `(`，比较时按字面处理，不把它们拼成动态正则。
+> 判定逻辑已导成 `handoffRank()`，自检用 27 个用例覆盖新旧两套命名、序号边界、特殊字符和跨成员误匹配。
 
 ## 热重载安全
 
