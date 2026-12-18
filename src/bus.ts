@@ -72,7 +72,7 @@ export function normalizeName(value: string): string {
 
 export interface SpeakOptions {
   from: string
-  role: 'human' | 'lead' | 'member' | 'external'
+  role: 'human' | 'lead' | 'member' | 'external' | 'system'
   text: string
   targets?: readonly string[]
   taskId?: string
@@ -82,6 +82,8 @@ export interface SpeakOptions {
   maxWakes?: number
   /** 成员回执时填派活人，只叫醒它（不惊动组长）。 */
   replyTo?: string
+  /** 仅供内部任务收齐回执后的系统收尾通知；仅认系统角色，不受普通回执禁唤醒限制。 */
+  completionWake?: boolean
 }
 
 export interface DeliveryLine {
@@ -458,12 +460,10 @@ export class GroupBus {
     const me = this.resolveMember(members, options.from)
 
     /**
-     * 唤醒闸门：只有「人手动发言」和「任务派发」可以唤醒成员。
-     *
-     * 早先成员回复也解析 @ 并唤醒（还会默认叫醒派活人），于是
-     * 「发言 → 写回群 → 再唤醒」闭环成活锁，把 UI 拖死。
-     * 现在：report / system / wake 一律**不解析 @、不唤醒**，只记录。
-     * 群被静音（group.muted）时，连人和派活也不唤醒。
+     * 唤醒闸门：人类发言、任务派发、成员普通发言可唤醒；普通 report 永不唤醒。
+     * 早先成员回复也解析 @ 并唤醒，形成「发言 → 写回群 → 再唤醒」活锁。
+     * 唯一例外是内部终态收尾通知 completionWake（见 report），只投给派活人一次。
+     * 群被静音（group.muted）时，连人、派活和终态通知也不唤醒。
      */
     const muted = (group as { muted?: boolean }).muted === true
     /**
@@ -476,12 +476,16 @@ export class GroupBus {
      *      若回执也互相唤醒，成员之间会互相叫醒形成活锁（2026-11-19 事故）。
      * 唤醒次数另受 takeWakeSlot（每群 10 分钟 3 次）与 recentlyWoken 窗口限制。
      */
+    // 唯一例外：report() 在全部目标交齐后发出的系统收尾通知 completionWake。
+    // 它不是成员回执、不解析正文 @、只投给派活人；普通 report 仍然永不唤醒，防活锁。
+    const completionWake = options.completionWake === true && options.role === 'system' && options.kind === 'system'
     const wakeAllowed =
       !muted &&
       (options.role === 'human' ||
         options.kind === 'assign' ||
+        completionWake ||
         ((options.role === 'member' || options.role === 'external') && options.kind !== 'report'))
-    const mentioned = wakeAllowed ? parseMentions(text, members) : []
+    const mentioned = wakeAllowed && !completionWake ? parseMentions(text, members) : []
     const explicit = wakeAllowed
       ? asTextList(options.targets).map((name) => this.resolveMember(members, name)?.name ?? name)
       : []
@@ -554,7 +558,8 @@ export class GroupBus {
       }
       const body = this.composeWake({ options, member, members, text, group, taskId: options.taskId })
       // 预算用尽 → 降级为「只入队不唤醒」，不丢消息，只是不再把人叫起来
-      const granted = wakeAllowed && takeWakeSlot(group.id)
+      // 任务已终态，只通知一次派活人；它是收尾边沿，不占普通交谈额度，也不会形成回执循环。
+      const granted = wakeAllowed && (completionWake || takeWakeSlot(group.id))
       const mode = granted ? (options.mode ?? 'steer') : 'notify'
       const result = await deliver(
         { ctx: this.deps.ctx, ...(this.deps.logger === undefined ? {} : { logger: this.deps.logger }) },
@@ -744,8 +749,9 @@ export class GroupBus {
     if (task.from !== author) {
       const extra = await this.speak({
         from: 'system',
-        role: 'lead',
+        role: 'system',
         kind: 'system',
+        completionWake: true,
         text:
           `任务 ${task.id} 的回执齐了：\n\n` +
           Object.entries(reports).map(([who, what]) => `【${who}】${what}`).join('\n\n') +
@@ -753,7 +759,7 @@ export class GroupBus {
         targets: alreadyWokeInitiator ? [] : [task.from],
         ...(alreadyWokeInitiator ? { silent: true } : {}),
         taskId: task.id,
-      } as any)
+      })
       if (!alreadyWokeInitiator) woke.push(...extra.targets)
     }
     return { task: next, message: spoken.message, woke }

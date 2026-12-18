@@ -164,7 +164,7 @@ assign.task.deliveries.mavis?.includes('收件箱')
   ? ok('外部产品派活 → 进收件箱（降级不丢）')
   : bad('外部产品投递不符', JSON.stringify(assign.task.deliveries))
 
-// 唤醒闸门：只有「人手动发言」与「任务派发」能唤醒；
+// 唤醒闸门：成员回执（report）永不唤醒；只有任务收齐后的内部系统收尾通知才允许叫醒发起者一次。
 // 成员回执（report）一律只记录、不唤醒 —— 否则「发言→写回群→再唤醒」会活锁。
 woken.length = 0
 // 成员之间互相唤醒（kind 不是 report）：这是多 agent 在群里协作的主通道，
@@ -184,9 +184,9 @@ report.woke.length === 0 && woken.length === 0
 woken.length = 0
 await bus.report('润色完成', { from: 'mavis', taskId: assign.task.id })
 const wakeCount = woken.filter((id) => id === 's-b').length
-wakeCount === 0
-  ? ok('回执收齐也不唤醒发起者（接受：靠人/派活推进）')
-  : bad('回执收齐仍在唤醒', `s-b 被唤醒 ${wakeCount} 次`)
+wakeCount === 1
+  ? ok('回执收齐 → 系统收尾恰好唤醒发起者一次（不靠人工催）')
+  : bad('回执收齐未正确唤醒发起者', `s-b 被唤醒 ${wakeCount} 次（期望 1）`)
 
 // 唤醒预算：60s 窗口内每群最多 3 次唤醒；超出的降级为「只入队不唤醒」。
 // 不断言“恰好 3 次”——同一个群在本次自检里已被前面的用例消耗过额度，
